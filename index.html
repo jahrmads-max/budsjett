@@ -1021,6 +1021,10 @@
       <button id="btn-save-settings" class="primary-btn">Lagre</button>
       <button id="btn-cancel-settings" class="secondary-btn">Avbryt</button>
     </div>
+    <div style="margin-top:1.2rem;padding-top:1rem;border-top:1px solid var(--border)">
+      <button id="btn-leave-household" class="danger-btn" style="width:100%;text-align:center">Forlat husholdning</button>
+      <p style="font-size:.72rem;color:var(--muted);margin-top:.4rem;text-align:center">Data slettes ikke — du kan gjenopprette ved å taste inn koden igjen.</p>
+    </div>
   </div>
 </div>
 
@@ -1280,7 +1284,10 @@ document.getElementById('btn-create').addEventListener('click', async () => {
     await db.doc(`households/${code}/_meta/created`).set({created: firebase.firestore.FieldValue.serverTimestamp()});
     await enterApp(code);
   } catch(err) {
-    showSetupError('Feil: '+(err.message||err.code||err));
+    const msg = err.message === 'auth-timeout'
+      ? 'Innlogging tok for lang tid. Sjekk at "Anonymous"-autentisering er aktivert i Firebase Console (Authentication → Sign-in method).'
+      : 'Feil: '+(err.message||err.code||err);
+    showSetupError(msg);
     btn.disabled=false; btn.textContent='Opprett ny husholdning';
   }
 });
@@ -1306,7 +1313,9 @@ document.getElementById('btn-join').addEventListener('click', async () => {
     }
     await enterApp(raw);
   } catch(err) {
-    const msg = err.message === 'timeout'
+    const msg = err.message === 'auth-timeout'
+      ? 'Innlogging tok for lang tid. Sjekk at "Anonymous"-autentisering er aktivert i Firebase Console (Authentication → Sign-in method).'
+      : err.message === 'timeout'
       ? 'Tilkoblingen tok for lang tid. Sjekk internettforbindelsen og prøv igjen.'
       : 'Kunne ikke koble til: ' + (err.message || err.code || 'Ukjent feil');
     showSetupError(msg);
@@ -1764,6 +1773,18 @@ document.getElementById('btn-save-settings').addEventListener('click', async()=>
   finally { btn.disabled=false; btn.textContent='Lagre'; }
 });
 document.getElementById('modal-settings').addEventListener('click', e=>{ if(e.target===document.getElementById('modal-settings'))document.getElementById('modal-settings').classList.add('hidden'); });
+document.getElementById('btn-leave-household').addEventListener('click', () => {
+  if (!confirm('Forlate denne husholdningen? Du kan komme tilbake ved å taste inn koden igjen.')) return;
+  // Detach all listeners
+  ['unsubscribeEntries','unsubscribeGoals','unsubscribeMembers','unsubscribeSavingsGoals','unsubscribeLoans','unsubscribeFeed','unsubscribeShopping','unsubscribeCatIcons'].forEach(k => { if(state[k]) { state[k](); state[k]=null; } });
+  localStorage.removeItem('hh_code');
+  state.householdCode = null;
+  document.getElementById('modal-settings').classList.add('hidden');
+  document.getElementById('screen-app').classList.add('hidden');
+  document.getElementById('screen-setup').classList.remove('hidden');
+  document.getElementById('input-code').value = '';
+  document.getElementById('setup-error').classList.add('hidden');
+});
 
 // ── ANNUAL TAB ─────────────────────────────────────────────────────────────────
 async function loadAnnualTab() {
