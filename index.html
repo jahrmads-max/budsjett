@@ -13,6 +13,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <title>Husholdsbudsjett</title>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <style>
@@ -1042,11 +1043,26 @@ if (FIREBASE_CONFIG.apiKey === 'YOUR_API_KEY') {
 
 firebase.initializeApp(FIREBASE_CONFIG);
 const db = firebase.firestore();
+const auth = firebase.auth();
 db.enablePersistence({ synchronizeTabs: true }).catch(err => {
   // 'failed-precondition' = multiple tabs open; 'unimplemented' = browser (e.g. iOS Safari) doesn't support it
   // Both are safe to ignore — app still works, just without offline persistence
   if (err.code === 'failed-precondition') showBanner('Frakoblet synkronisering begrenset — bare én fane av gangen.');
 });
+
+// Sign in anonymously so Firestore rules can require request.auth != null
+auth.signInAnonymously().catch(err => console.warn('Auth error:', err.code));
+
+// Helper: resolves with the current user (or waits for sign-in, max 10 s)
+function waitForAuth() {
+  return new Promise((resolve, reject) => {
+    if (auth.currentUser) { resolve(auth.currentUser); return; }
+    const unsub = auth.onAuthStateChanged(user => {
+      if (user) { unsub(); resolve(user); }
+    });
+    setTimeout(() => { unsub(); reject(new Error('auth-timeout')); }, 10000);
+  });
+}
 
 // ── STATE ──────────────────────────────────────────────────────────────────────
 const state = {
@@ -1259,6 +1275,7 @@ document.getElementById('btn-create').addEventListener('click', async () => {
   document.getElementById('setup-error').classList.add('hidden');
   const btn = document.getElementById('btn-create'); btn.disabled=true; btn.textContent='Oppretter…';
   try {
+    await waitForAuth();
     const code = generateCode();
     await db.doc(`households/${code}/_meta/created`).set({created: firebase.firestore.FieldValue.serverTimestamp()});
     await enterApp(code);
@@ -1277,6 +1294,7 @@ document.getElementById('btn-join').addEventListener('click', async () => {
   }
   const btn = document.getElementById('btn-join'); btn.disabled=true; btn.textContent='Kobler til…';
   try {
+    await waitForAuth();
     // Race against a 15-second timeout so it never hangs silently on mobile
     const snap = await Promise.race([
       db.doc(`households/${raw}/_meta/created`).get(),
@@ -2838,12 +2856,15 @@ document.getElementById('btn-cancel-templates').addEventListener('click', () => 
 document.getElementById('modal-templates').addEventListener('click', e => { if(e.target===document.getElementById('modal-templates')) document.getElementById('modal-templates').classList.add('hidden'); });
 
 // ── BOOT ───────────────────────────────────────────────────────────────────────
-const savedCode=localStorage.getItem('hh_code');
-if (savedCode) {
-  db.doc(`households/${savedCode}/_meta/created`).get()
-    .then(snap=>{ if(snap.exists)enterApp(savedCode); else localStorage.removeItem('hh_code'); })
-    .catch(()=>enterApp(savedCode));
-}
+auth.onAuthStateChanged(user => {
+  if (!user) return; // wait until anonymous sign-in completes
+  const savedCode = localStorage.getItem('hh_code');
+  if (savedCode) {
+    db.doc(`households/${savedCode}/_meta/created`).get()
+      .then(snap => { if (snap.exists) enterApp(savedCode); else localStorage.removeItem('hh_code'); })
+      .catch(() => enterApp(savedCode));
+  }
+});
 </script>
 </body>
 </html>
